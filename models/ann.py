@@ -12,7 +12,7 @@ from sklearn.metrics import confusion_matrix, classification_report
 
 DATASET_PATH = Path(__file__).resolve().parent.parent / "Multi-class Weather Dataset"
 DATA_PERCENT = 100
-EPOCHS = 5
+EPOCHS = 10
 LR = 0.001
 BATCH_SIZE = 64
 IMG_SIZE = 64
