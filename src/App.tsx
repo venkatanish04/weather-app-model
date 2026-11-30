@@ -211,8 +211,16 @@ const modelNames: Record<ModelSelection, string> = {
   ann: 'ANN',
 }
 
+const modelCategories: Record<ModelSelection, string> = {
+  and: 'Perceptron',
+  or: 'Perceptron',
+  'mlp-xor': 'Neural Networks',
+  ann: 'Neural Networks',
+}
+
 function App() {
   const [isModelOpen, setIsModelOpen] = useState(true)
+  const [isNeuralNetworksOpen, setIsNeuralNetworksOpen] = useState(false)
   const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(
     null,
   )
@@ -284,7 +292,7 @@ function App() {
           <span aria-hidden="true" className="brand-icon">
             M
           </span>
-          Model
+          Models
         </a>
 
         <nav aria-label="Main navigation" className="sidebar-nav">
@@ -308,7 +316,7 @@ function App() {
             <span aria-hidden="true" className="sidebar-icon">
               ◉
             </span>
-            <span>Model</span>
+            <span>Perceptron</span>
             <span aria-hidden="true" className="dropdown-chevron">
               {isModelOpen ? '⌄' : '›'}
             </span>
@@ -332,6 +340,26 @@ function App() {
               >
                 OR operation
               </button>
+            </div>
+          )}
+
+          <button
+            aria-expanded={isNeuralNetworksOpen}
+            className={`sidebar-link parent-link${isNeuralNetworksOpen ? ' expanded' : ''}`}
+            onClick={() => setIsNeuralNetworksOpen((open) => !open)}
+            type="button"
+          >
+            <span aria-hidden="true" className="sidebar-icon">
+              ◉
+            </span>
+            <span>Neural Networks</span>
+            <span aria-hidden="true" className="dropdown-chevron">
+              {isNeuralNetworksOpen ? '⌄' : '›'}
+            </span>
+          </button>
+
+          {isNeuralNetworksOpen && (
+            <div className="submenu">
               <button
                 aria-current={selectedModel === 'mlp-xor' ? 'page' : undefined}
                 className={`sidebar-link submenu-link${selectedModel === 'mlp-xor' ? ' active' : ''}`}
@@ -356,7 +384,9 @@ function App() {
       <main className="content" id="home">
         <header className="content-header">
           <span className="breadcrumb">
-            {selectedModel ? `Home / Model / ${modelNames[selectedModel]}` : 'Home'}
+            {selectedModel
+              ? `Home / ${modelCategories[selectedModel]} / ${modelNames[selectedModel]}`
+              : 'Home'}
           </span>
         </header>
 
@@ -511,6 +541,20 @@ function App() {
                       <span>TEST IMAGES</span>
                       <strong>{result.data.test_samples}</strong>
                     </article>
+                  </section>
+
+                  <section aria-label="ANN classes" className="result-panel">
+                    <div className="result-panel-heading">
+                      <h2>Weather classes</h2>
+                      <span>{result.data.classes.length} categories</span>
+                    </div>
+                    <div className="ann-class-list">
+                      {result.data.classes.map((name) => (
+                        <span className="ann-class-tag" key={name}>
+                          {name}
+                        </span>
+                      ))}
+                    </div>
                   </section>
 
                   <section aria-label="ANN training graphs" className="chart-grid">
