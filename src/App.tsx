@@ -1,7 +1,15 @@
 import { useState } from 'react'
 import './App.css'
 
-type ModelSelection = 'and' | 'or' | 'mlp-xor' | 'ann'
+type ModelSelection =
+  | 'and'
+  | 'or'
+  | 'mlp-xor'
+  | 'ann'
+  | 'resnet18'
+  | 'convnext'
+  | 'efficientnet'
+  | 'cnn'
 
 type OperationRow = {
   x1: number
@@ -50,15 +58,32 @@ type ClassMetrics = {
   support: number
 }
 
-type AnnResult = {
-  model: string
+type ClassificationSummary = {
   classes: string[]
+  confusion_matrix: number[][]
+  classification_report: Record<string, ClassMetrics | number>
+}
+
+type AnnResult = ClassificationSummary & {
+  model: string
   train_samples: number
   test_samples: number
   test_accuracy: number
   epochs: AnnEpoch[]
-  confusion_matrix: number[][]
-  classification_report: Record<string, ClassMetrics | number>
+  sample_predictions: AnnImagePrediction[]
+  chart_urls: {
+    loss: string
+    accuracy: string
+    confusion_matrix: string
+  }
+}
+
+type VisionModelResult = ClassificationSummary & {
+  model: string
+  train_samples: number
+  test_samples: number
+  epochs: number
+  test_accuracy: number
   sample_predictions: AnnImagePrediction[]
   chart_urls: {
     loss: string
@@ -71,6 +96,7 @@ type ModelResult =
   | { kind: 'operation'; data: OperationResult }
   | { kind: 'xor'; data: XorResult }
   | { kind: 'ann'; data: AnnResult }
+  | { kind: 'vision'; data: VisionModelResult }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -164,6 +190,136 @@ function isAnnResult(value: unknown): value is AnnResult {
   )
 }
 
+function isVisionModelResult(value: unknown): value is VisionModelResult {
+  return (
+    isRecord(value) &&
+    typeof value.model === 'string' &&
+    Array.isArray(value.classes) &&
+    value.classes.every((name: unknown) => typeof name === 'string') &&
+    typeof value.train_samples === 'number' &&
+    typeof value.test_samples === 'number' &&
+    typeof value.epochs === 'number' &&
+    typeof value.test_accuracy === 'number' &&
+    Array.isArray(value.sample_predictions) &&
+    value.sample_predictions.every(
+      (sample: unknown) =>
+        isRecord(sample) &&
+        typeof sample.image_url === 'string' &&
+        typeof sample.filename === 'string' &&
+        typeof sample.actual === 'string' &&
+        typeof sample.predicted === 'string' &&
+        typeof sample.correct === 'boolean',
+    ) &&
+    isRecord(value.chart_urls) &&
+    typeof value.chart_urls.loss === 'string' &&
+    typeof value.chart_urls.accuracy === 'string' &&
+    typeof value.chart_urls.confusion_matrix === 'string' &&
+    Array.isArray(value.confusion_matrix) &&
+    value.confusion_matrix.every(
+      (row: unknown) =>
+        Array.isArray(row) && row.every((cell: unknown) => typeof cell === 'number'),
+    ) &&
+    isRecord(value.classification_report) &&
+    Object.values(value.classification_report).every(
+      (metrics: unknown) =>
+        typeof metrics === 'number' || isClassMetrics(metrics),
+    )
+  )
+}
+
+type ClassificationPanelsProps = {
+  classes: string[]
+  confusionMatrix: number[][]
+  classificationReport: Record<string, ClassMetrics | number>
+}
+
+function ClassificationPanels({
+  classes,
+  confusionMatrix,
+  classificationReport,
+}: ClassificationPanelsProps) {
+  return (
+    <>
+      <section className="result-panel">
+        <div className="result-panel-heading">
+          <h2>Weather classes</h2>
+          <span>{classes.length} categories</span>
+        </div>
+        <div className="ann-class-list">
+          {classes.map((name) => (
+            <span className="ann-class-tag" key={name}>
+              {name}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      <section className="result-panel">
+        <div className="result-panel-heading">
+          <h2>Confusion matrix</h2>
+          <span>Rows: actual · Columns: predicted</span>
+        </div>
+        <table className="result-table">
+          <thead>
+            <tr>
+              <th scope="col">Actual</th>
+              {classes.map((name) => (
+                <th key={name} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {confusionMatrix.map((row, index) => (
+              <tr key={classes[index]}>
+                <th scope="row">{classes[index]}</th>
+                {row.map((count, columnIndex) => (
+                  <td key={`${index}-${columnIndex}`}>{count}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="result-panel">
+        <div className="result-panel-heading">
+          <h2>Classification report</h2>
+          <span>Test set</span>
+        </div>
+        <table className="result-table">
+          <thead>
+            <tr>
+              <th scope="col">Class</th>
+              <th scope="col">Precision</th>
+              <th scope="col">Recall</th>
+              <th scope="col">F1 score</th>
+              <th scope="col">Support</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(classificationReport)
+              .filter(
+                (entry): entry is [string, ClassMetrics] =>
+                  isClassMetrics(entry[1]),
+              )
+              .map(([name, metrics]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{metrics.precision.toFixed(3)}</td>
+                  <td>{metrics.recall.toFixed(3)}</td>
+                  <td>{metrics['f1-score'].toFixed(3)}</td>
+                  <td>{metrics.support}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  )
+}
+
 type LineChartProps = {
   title: string
   imageUrl: string
@@ -175,6 +331,49 @@ function LineChart({ title, imageUrl }: LineChartProps) {
       <h3>{title}</h3>
       <img alt={`${title} graph`} className="generated-chart-image" src={imageUrl} />
     </article>
+  )
+}
+
+function TestImagePredictions({
+  samples,
+}: {
+  samples: AnnImagePrediction[]
+}) {
+  return (
+    <section className="result-panel ann-images-panel">
+      <div className="result-panel-heading">
+        <h2>Test image predictions</h2>
+        <span>Examples from the held-out dataset</span>
+      </div>
+      <div className="ann-image-grid">
+        {samples.map((sample) => (
+          <article className="ann-image-card" key={sample.image_url}>
+            <img
+              alt={`${sample.actual} weather example, predicted ${sample.predicted}`}
+              loading="lazy"
+              src={sample.image_url}
+            />
+            <div className="ann-image-caption">
+              <span>{sample.filename}</span>
+              <strong
+                className={
+                  sample.correct
+                    ? 'prediction-correct'
+                    : 'prediction-incorrect'
+                }
+              >
+                {sample.correct ? 'Correct' : 'Incorrect'}
+              </strong>
+            </div>
+            <p>
+              Actual: {sample.actual}
+              <br />
+              Predicted: {sample.predicted}
+            </p>
+          </article>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -209,6 +408,10 @@ const modelNames: Record<ModelSelection, string> = {
   or: 'OR',
   'mlp-xor': 'MLP XOR',
   ann: 'ANN',
+  resnet18: 'ResNet-18',
+  convnext: 'ConvNeXt-Tiny',
+  efficientnet: 'EfficientNet-B0',
+  cnn: 'CNN',
 }
 
 const modelCategories: Record<ModelSelection, string> = {
@@ -216,6 +419,10 @@ const modelCategories: Record<ModelSelection, string> = {
   or: 'Perceptron',
   'mlp-xor': 'Neural Networks',
   ann: 'Neural Networks',
+  resnet18: 'Neural Networks',
+  convnext: 'Neural Networks',
+  efficientnet: 'Neural Networks',
+  cnn: 'Neural Networks',
 }
 
 function App() {
@@ -240,6 +447,10 @@ function App() {
         or: '/api/perceptron/or',
         'mlp-xor': '/api/mlp-xor',
         ann: '/api/ann',
+        resnet18: '/api/resnet18',
+        convnext: '/api/convnext',
+        efficientnet: '/api/efficientnet',
+        cnn: '/api/cnn',
       }
       const response = await fetch(endpoints[model])
       const payload: unknown = await response.json()
@@ -262,11 +473,16 @@ function App() {
           throw new Error('The server returned an invalid MLP XOR result')
         }
         setResult({ kind: 'xor', data: payload })
-      } else {
+      } else if (model === 'ann') {
         if (!isAnnResult(payload)) {
           throw new Error('The server returned an invalid ANN result')
         }
         setResult({ kind: 'ann', data: payload })
+      } else {
+        if (!isVisionModelResult(payload)) {
+          throw new Error('The server returned an invalid vision model result')
+        }
+        setResult({ kind: 'vision', data: payload })
       }
     } catch (requestError) {
       setError(
@@ -375,6 +591,38 @@ function App() {
                 type="button"
               >
                 ANN
+              </button>
+              <button
+                aria-current={selectedModel === 'resnet18' ? 'page' : undefined}
+                className={`sidebar-link submenu-link${selectedModel === 'resnet18' ? ' active' : ''}`}
+                onClick={() => showModel('resnet18')}
+                type="button"
+              >
+                ResNet-18
+              </button>
+              <button
+                aria-current={selectedModel === 'convnext' ? 'page' : undefined}
+                className={`sidebar-link submenu-link${selectedModel === 'convnext' ? ' active' : ''}`}
+                onClick={() => showModel('convnext')}
+                type="button"
+              >
+                ConvNeXt-Tiny
+              </button>
+              <button
+                aria-current={selectedModel === 'efficientnet' ? 'page' : undefined}
+                className={`sidebar-link submenu-link${selectedModel === 'efficientnet' ? ' active' : ''}`}
+                onClick={() => showModel('efficientnet')}
+                type="button"
+              >
+                EfficientNet-B0
+              </button>
+              <button
+                aria-current={selectedModel === 'cnn' ? 'page' : undefined}
+                className={`sidebar-link submenu-link${selectedModel === 'cnn' ? ' active' : ''}`}
+                onClick={() => showModel('cnn')}
+                type="button"
+              >
+                CNN
               </button>
             </div>
           )}
@@ -660,34 +908,64 @@ function App() {
                     </table>
                   </section>
 
-                  <section className="result-panel ann-images-panel">
+                  <TestImagePredictions
+                    samples={result.data.sample_predictions}
+                  />
+                </>
+              )}
+
+              {result?.kind === 'vision' && (
+                <>
+                  <section className="result-panel">
                     <div className="result-panel-heading">
-                      <h2>Test image predictions</h2>
-                      <span>Examples from the held-out dataset</span>
-                    </div>
-                    <div className="ann-image-grid">
-                      {result.data.sample_predictions.map((sample) => (
-                        <article className="ann-image-card" key={sample.image_url}>
-                          <img
-                            alt={`${sample.actual} weather example, predicted ${sample.predicted}`}
-                            loading="lazy"
-                            src={sample.image_url}
-                          />
-                          <div className="ann-image-caption">
-                            <span>{sample.filename}</span>
-                            <strong className={sample.correct ? 'prediction-correct' : 'prediction-incorrect'}>
-                              {sample.correct ? 'Correct' : 'Incorrect'}
-                            </strong>
-                          </div>
-                          <p>
-                            Actual: {sample.actual}
-                            <br />
-                            Predicted: {sample.predicted}
-                          </p>
-                        </article>
-                      ))}
+                      <h2>{result.data.model} evaluation</h2>
+                      <span>{result.data.epochs} training epochs</span>
                     </div>
                   </section>
+
+                  <section className="ann-summary">
+                    <article>
+                      <span>TEST ACCURACY</span>
+                      <strong>
+                        {(result.data.test_accuracy * 100).toFixed(1)}%
+                      </strong>
+                    </article>
+                    <article>
+                      <span>TRAINING IMAGES</span>
+                      <strong>{result.data.train_samples}</strong>
+                    </article>
+                    <article>
+                      <span>TEST IMAGES</span>
+                      <strong>{result.data.test_samples}</strong>
+                    </article>
+                  </section>
+
+                  <section
+                    aria-label={`${result.data.model} training graphs`}
+                    className="chart-grid"
+                  >
+                    <LineChart
+                      imageUrl={result.data.chart_urls.loss}
+                      title="Training loss"
+                    />
+                    <LineChart
+                      imageUrl={result.data.chart_urls.accuracy}
+                      title="Training accuracy"
+                    />
+                    <LineChart
+                      imageUrl={result.data.chart_urls.confusion_matrix}
+                      title="Confusion matrix"
+                    />
+                  </section>
+
+                  <ClassificationPanels
+                    classes={result.data.classes}
+                    confusionMatrix={result.data.confusion_matrix}
+                    classificationReport={result.data.classification_report}
+                  />
+                  <TestImagePredictions
+                    samples={result.data.sample_predictions}
+                  />
                 </>
               )}
             </>

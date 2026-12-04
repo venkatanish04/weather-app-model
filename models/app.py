@@ -1,3 +1,4 @@
+import importlib
 import re
 import shutil
 import subprocess
@@ -84,6 +85,109 @@ def _create_operation_chart(operation, rows, model_module, filename):
     figure.savefig(CHARTS_DIR / filename, dpi=160)
     plt.close(figure)
     return url_for("chart_file", filename=filename)
+
+
+def _create_transfer_charts(losses, accuracies, matrix, class_names, filename_prefix):
+    CHARTS_DIR.mkdir(parents=True, exist_ok=True)
+    plt = _get_pyplot()
+    epoch_numbers = list(range(1, len(losses) + 1))
+
+    figure, axis = plt.subplots(figsize=(7, 4))
+    axis.plot(epoch_numbers, losses, marker="o", color="#5e8b6a")
+    axis.set(
+        title="Training loss",
+        xlabel="Epoch",
+        ylabel="Loss",
+        xticks=epoch_numbers,
+    )
+    axis.grid(alpha=0.25)
+    figure.tight_layout()
+    loss_filename = f"{filename_prefix}_training_loss.png"
+    figure.savefig(CHARTS_DIR / loss_filename, dpi=160)
+    plt.close(figure)
+
+    figure, axis = plt.subplots(figsize=(7, 4))
+    axis.plot(epoch_numbers, accuracies, marker="o", color="#6389a1")
+    axis.set(
+        title="Training accuracy",
+        xlabel="Epoch",
+        ylabel="Accuracy",
+        ylim=(0, 1),
+        xticks=epoch_numbers,
+    )
+    axis.grid(alpha=0.25)
+    figure.tight_layout()
+    accuracy_filename = f"{filename_prefix}_training_accuracy.png"
+    figure.savefig(CHARTS_DIR / accuracy_filename, dpi=160)
+    plt.close(figure)
+
+    figure, axis = plt.subplots(figsize=(7, 6))
+    heatmap = axis.imshow(matrix, cmap="Blues")
+    axis.set(
+        title="Confusion matrix",
+        xlabel="Predicted class",
+        ylabel="Actual class",
+        xticks=list(range(len(class_names))),
+        yticks=list(range(len(class_names))),
+        xticklabels=class_names,
+        yticklabels=class_names,
+    )
+    axis.tick_params(axis="x", labelrotation=35)
+    for row_index, row in enumerate(matrix):
+        for column_index, count in enumerate(row):
+            text_color = "white" if count > matrix.max() / 2 else "#17211e"
+            axis.text(
+                column_index,
+                row_index,
+                str(count),
+                ha="center",
+                va="center",
+                color=text_color,
+            )
+    figure.colorbar(heatmap, ax=axis, label="Image count")
+    figure.tight_layout()
+    matrix_filename = f"{filename_prefix}_confusion_matrix.png"
+    figure.savefig(CHARTS_DIR / matrix_filename, dpi=160)
+    plt.close(figure)
+
+    return {
+        "loss": url_for("chart_file", filename=loss_filename),
+        "accuracy": url_for("chart_file", filename=accuracy_filename),
+        "confusion_matrix": url_for("chart_file", filename=matrix_filename),
+    }
+
+
+def _create_sample_predictions(test_loader, predicted, class_names, filename_prefix):
+    test_subset = test_loader.dataset
+    dataset_samples = test_subset.dataset.samples
+    test_indices = test_subset.indices
+    samples = []
+    samples_per_class = {name: 0 for name in class_names}
+
+    for prediction_index, dataset_index in enumerate(test_indices):
+        image_path, actual_index = dataset_samples[dataset_index]
+        actual_class = class_names[int(actual_index)]
+        if samples_per_class[actual_class] >= 2:
+            continue
+
+        predicted_class = class_names[int(predicted[prediction_index])]
+        sample_filename = (
+            f"{filename_prefix}_sample_{len(samples) + 1:02d}_"
+            f"{actual_class.lower()}_{Path(image_path).name}"
+        )
+        shutil.copy2(image_path, CHARTS_DIR / sample_filename)
+        samples.append(
+            {
+                "image_url": url_for("chart_file", filename=sample_filename),
+                "filename": Path(image_path).name,
+                "actual": actual_class,
+                "predicted": predicted_class,
+                "correct": actual_class == predicted_class,
+            }
+        )
+        samples_per_class[actual_class] += 1
+
+    return samples
 
 
 @app.get("/api/charts/<path:filename>")
@@ -250,6 +354,114 @@ def mlp_xor():
             ),
         }
     )
+
+
+def _run_transfer_model(module_name, display_name):
+    try:
+        import torch
+        from sklearn.metrics import classification_report, confusion_matrix
+
+        model_module = importlib.import_module(f".{module_name}", package=__package__)
+    except ModuleNotFoundError as error:
+        return jsonify(
+            {
+                "error": (
+                    f"Missing dependency '{error.name}'. "
+                    "Install the project requirements and try again."
+                )
+            }
+        ), 503
+
+    if not Path(model_module.DATASET_PATH).is_dir():
+        return jsonify(
+            {"error": f"Dataset directory not found: {model_module.DATASET_PATH}"}
+        ), 404
+
+    torch.manual_seed(42)
+    train_loader, test_loader, class_names = model_module.load_data()
+    if module_name == "cnn":
+        model = model_module.build_model(len(class_names)).to(model_module.DEVICE)
+        losses, accuracies = model_module.train(model, train_loader)
+        predictions, labels, _ = model_module.evaluate(
+            model, test_loader, class_names
+        )
+    else:
+        model, criterion, optimizer = model_module.build_model(len(class_names))
+        model.to(model_module.DEVICE)
+        losses, accuracies = model_module.train_model(
+            model, train_loader, criterion, optimizer
+        )
+
+        prediction_batches, label_batches = [], []
+        model.eval()
+        with torch.no_grad():
+            for images, batch_labels in test_loader:
+                outputs = model(images.to(model_module.DEVICE))
+                prediction_batches.append(outputs.argmax(1).cpu())
+                label_batches.append(batch_labels)
+
+        predictions = torch.cat(prediction_batches)
+        labels = torch.cat(label_batches)
+    actual = labels.numpy()
+    predicted = predictions.numpy()
+    class_ids = list(range(len(class_names)))
+    report = classification_report(
+        actual,
+        predicted,
+        labels=class_ids,
+        target_names=class_names,
+        output_dict=True,
+        zero_division=0,
+    )
+    matrix = confusion_matrix(actual, predicted, labels=class_ids)
+    chart_urls = _create_transfer_charts(
+        losses,
+        accuracies,
+        matrix,
+        class_names,
+        module_name,
+    )
+    sample_predictions = _create_sample_predictions(
+        test_loader,
+        predicted,
+        class_names,
+        module_name,
+    )
+
+    return jsonify(
+        {
+            "model": display_name,
+            "classes": class_names,
+            "train_samples": len(train_loader.dataset),
+            "test_samples": len(test_loader.dataset),
+            "epochs": len(losses),
+            "test_accuracy": float((predictions == labels).float().mean().item()),
+            "confusion_matrix": matrix.tolist(),
+            "classification_report": report,
+            "chart_urls": chart_urls,
+            "sample_predictions": sample_predictions,
+        }
+    )
+
+
+@app.get("/api/resnet18")
+def resnet18():
+    return _run_transfer_model("resnet18", "ResNet-18")
+
+
+@app.get("/api/convnext")
+def convnext():
+    return _run_transfer_model("convnext", "ConvNeXt-Tiny")
+
+
+@app.get("/api/efficientnet")
+def efficientnet():
+    return _run_transfer_model("efficientnet", "EfficientNet-B0")
+
+
+@app.get("/api/cnn")
+def cnn():
+    return _run_transfer_model("cnn", "CNN")
 
 
 @app.get("/api/ann")
